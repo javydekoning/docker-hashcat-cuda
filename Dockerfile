@@ -18,8 +18,8 @@ ARG HASHCAT_UTILS_COMMIT=b55e433d187e6b04c526f67ea508a0e98c3f814a
 
 # CUDA 12.9 is the newest CUDA line that still compiles for Maxwell, Pascal and Volta (CUDA 13 dropped
 # them), so these images run on everything from a GTX 9xx or V100 up to Blackwell.
-FROM nvidia/cuda:12.9.2-base-ubuntu24.04@sha256:bb0d3cf98bade70e5bf3e15d92355d1418b9628f59b7ed853e83ea66ff20fa49 AS cuda-base
-FROM nvidia/cuda:12.9.2-runtime-ubuntu24.04@sha256:6d2a0dabc50c3bf14d27fc66822b6b1f94a325807ace17bd1997762307790587 AS cuda-runtime
+FROM nvidia/cuda:13.5.1-base-ubuntu24.04@sha256:57861610a87ffeb3848e414cf2ca3acf4c634298fce6af15ddaca0fae3420a43 AS cuda-base
+FROM nvidia/cuda:13.5.1-runtime-ubuntu24.04@sha256:3cc4d3a61405857af7a8454514808b8b7b54ff5382a0aeab99eeabe1b2512b5e AS cuda-runtime
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ubuntu
 FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS debian
 
