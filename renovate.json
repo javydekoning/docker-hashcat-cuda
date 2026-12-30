@@ -1,0 +1,48 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "customManagers:dockerfileVersions",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "configMigration": true,
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Merge non-major updates by themselves once lint and the image build and smoke test pass. Renovate does the merging itself (platformAutomerge is off), so nothing is merged before the checks are green, branch protection or not.",
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "automerge": true
+    },
+    {
+      "description": "Every hashcat and hashcat-utils release is merged by itself, majors included. Merging triggers the image build, the push and the GitHub release. A day's wait leaves time for the release assets to settle.",
+      "matchPackageNames": ["hashcat/hashcat", "hashcat/hashcat-utils"],
+      "minimumReleaseAge": "1 day",
+      "automerge": true
+    },
+    {
+      "description": "Base image digest refreshes come together, so they cost one rebuild rather than one per image.",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "groupName": "base image digests"
+    },
+    {
+      "description": "Both nvidia/cuda references (base and runtime) must move together.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["nvidia/cuda"],
+      "groupName": "nvidia/cuda"
+    },
+    {
+      "description": "A new base image major needs a decision first: CUDA 13 drops Maxwell, Pascal and Volta GPUs and needs a newer driver, and a new OS release changes the image underneath. These wait on the Dependency Dashboard until approved.",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "One PR for GitHub Actions and linter updates.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "groupName": "GitHub Actions"
+    }
+  ]
+}

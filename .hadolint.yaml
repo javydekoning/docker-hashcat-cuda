@@ -1,0 +1,4 @@
+ignored:
+  # Pinning apt package versions breaks the build as soon as the archive drops the pinned version.
+  # The base images are pinned by digest and refreshed by Renovate instead.
+  - DL3008

@@ -29,6 +29,9 @@ Network Trash Folder
 Temporary Items
 .apdisk
 
+# Claude
+.omc/
+
 ### VisualStudioCode ###
 .vscode/*
 !.vscode/settings.json

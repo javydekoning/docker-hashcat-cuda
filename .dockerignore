@@ -1,0 +1,3 @@
+# The build only needs the signing key; keep everything else out of the context.
+*
+!keys/

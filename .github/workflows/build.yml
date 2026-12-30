@@ -1,0 +1,184 @@
+name: Build
+
+# Pull requests build and smoke test every image. Pushes to master (which is how Renovate's automerged
+# version bumps land) also publish the images and, for a hashcat version not released yet, create a
+# GitHub release named after it.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - keys/**
+      - tests/**
+      - .github/workflows/build.yml
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A superseded pull request run can go; a run that is publishing images is never cut short.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOCKERHUB_IMAGE: docker.io/javydekoning/hashcat
+  GHCR_IMAGE: ghcr.io/javydekoning/hashcat
+  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+
+jobs:
+  version:
+    name: Read hashcat version
+    runs-on: ubuntu-latest
+    outputs:
+      hashcat: ${{ steps.read.outputs.hashcat }}
+      minor: ${{ steps.read.outputs.minor }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read HASHCAT_VERSION from the Dockerfile
+        id: read
+        run: |
+          version=$(sed -n 's/^ARG HASHCAT_VERSION=//p' Dockerfile)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=Dockerfile::could not read HASHCAT_VERSION (got '${version}')"
+            exit 1
+          fi
+          echo "hashcat=${version}" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.backend }}-${{ matrix.os }}
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [cuda, opencl]
+        os: [ubuntu, debian]
+    env:
+      TARGET: ${{ matrix.backend }}-${{ matrix.os }}
+      BACKEND: ${{ matrix.backend }}
+      # The Ubuntu images keep the tags they always had (:cuda, :opencl); others carry the OS too.
+      FLAVOR: ${{ matrix.os == 'ubuntu' && matrix.backend || format('{0}-{1}', matrix.backend, matrix.os) }}
+      # CUDA on Ubuntu is the default image: it also gets :latest and the bare version tags.
+      DEFAULT: ${{ matrix.backend == 'cuda' && matrix.os == 'ubuntu' }}
+      VERSION: ${{ needs.version.outputs.hashcat }}
+      MINOR: ${{ needs.version.outputs.minor }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Log in to GitHub Container Registry
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: |
+            ${{ env.DOCKERHUB_IMAGE }}
+            ${{ env.GHCR_IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ env.FLAVOR }}
+            type=raw,value=${{ env.VERSION }}-${{ env.FLAVOR }}
+            type=raw,value=${{ env.MINOR }}-${{ env.FLAVOR }}
+            type=raw,value=latest,enable=${{ env.DEFAULT }}
+            type=raw,value=${{ env.VERSION }},enable=${{ env.DEFAULT }}
+            type=raw,value=${{ env.MINOR }},enable=${{ env.DEFAULT }}
+          labels: |
+            org.opencontainers.image.title=hashcat ${{ env.FLAVOR }}
+            org.opencontainers.image.description=hashcat ${{ env.VERSION }} and hashcat-utils, ${{ matrix.backend }} backend on ${{ matrix.os }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ${{ env.TARGET }}
+          platforms: linux/amd64
+          load: true
+          tags: hashcat-test:${{ env.TARGET }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ env.TARGET }}
+          cache-to: type=gha,mode=max,scope=${{ env.TARGET }}
+
+      - name: Smoke test
+        run: tests/smoke-test.sh "hashcat-test:${TARGET}" "${BACKEND}" "${VERSION}"
+
+      - name: Push
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ${{ env.TARGET }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ env.TARGET }}
+
+  release:
+    name: GitHub release
+    needs: [version, build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Release hashcat ${{ needs.version.outputs.hashcat }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.hashcat }}
+          MINOR: ${{ needs.version.outputs.minor }}
+        run: |
+          tag="v${VERSION}"
+
+          # A rebuild for a base image update republishes the images under the same tags; only a new
+          # hashcat version is a new release.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release ${tag} already exists; the images were rebuilt and pushed under the same tags."
+            exit 0
+          fi
+
+          notes=$(cat <<EOF
+          Container images for [hashcat ${VERSION}](https://github.com/hashcat/hashcat/releases/tag/v${VERSION}), with hashcat-utils.
+
+          | Image | Backend | Base |
+          | --- | --- | --- |
+          | \`${GHCR_IMAGE}:${VERSION}-cuda\` | CUDA | Ubuntu 24.04 (nvidia/cuda) |
+          | \`${GHCR_IMAGE}:${VERSION}-opencl\` | OpenCL | Ubuntu 24.04 |
+          | \`${GHCR_IMAGE}:${VERSION}-cuda-debian\` | CUDA | Debian 13 slim |
+          | \`${GHCR_IMAGE}:${VERSION}-opencl-debian\` | OpenCL | Debian 13 slim |
+
+          Every image is also tagged \`${MINOR}-<variant>\` and \`<variant>\`. The CUDA image on Ubuntu is the default one and is also tagged \`${VERSION}\`, \`${MINOR}\` and \`latest\`.
+          The same tags are published to Docker Hub as \`${DOCKERHUB_IMAGE#docker.io/}\`.
+          EOF
+          )
+
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "hashcat ${VERSION}" --notes "$notes"
