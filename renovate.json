@@ -8,41 +8,60 @@
   ],
   "configMigration": true,
   "platformAutomerge": false,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "hashcat-utils is built from the commit its release tag points at; keep the tag and the commit in step.",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>github-tags) depName=(?<depName>\\S+)\\s+ARG HASHCAT_UTILS_TAG=(?<currentValue>\\S+)\\s+ARG HASHCAT_UTILS_COMMIT=(?<currentDigest>[0-9a-f]{40})\\s"
+      ]
+    }
+  ],
   "packageRules": [
     {
-      "description": "Merge non-major updates by themselves once lint and the image build and smoke test pass. Renovate does the merging itself (platformAutomerge is off), so nothing is merged before the checks are green, branch protection or not.",
-      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
-      "automerge": true
-    },
-    {
-      "description": "Every hashcat and hashcat-utils release is merged by itself, majors included. Merging triggers the image build, the push and the GitHub release. A day's wait leaves time for the release assets to settle.",
-      "matchPackageNames": ["hashcat/hashcat", "hashcat/hashcat-utils"],
-      "minimumReleaseAge": "1 day",
+      "description": "Base images: patch, minor and digest updates merge by themselves once lint and the image build and smoke test pass. Renovate does the merging itself (platformAutomerge is off) and only once every check has passed.",
+      "matchManagers": ["dockerfile"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
       "automerge": true
     },
     {
       "description": "Base image digest refreshes come together, so they cost one rebuild rather than one per image.",
-      "matchDatasources": ["docker"],
+      "matchManagers": ["dockerfile"],
       "matchUpdateTypes": ["digest"],
       "groupName": "base image digests"
     },
     {
-      "description": "Both nvidia/cuda references (base and runtime) must move together.",
-      "matchDatasources": ["docker"],
+      "description": "Both nvidia/cuda references (base and runtime) must move together. Their digest refreshes stay in the group above.",
+      "matchManagers": ["dockerfile"],
       "matchPackageNames": ["nvidia/cuda"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
       "groupName": "nvidia/cuda"
     },
     {
       "description": "A new base image major needs a decision first: CUDA 13 drops Maxwell, Pascal and Volta GPUs and needs a newer driver, and a new OS release changes the image underneath. These wait on the Dependency Dashboard until approved.",
-      "matchDatasources": ["docker"],
+      "matchManagers": ["dockerfile"],
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
     },
     {
-      "description": "One PR for GitHub Actions and linter updates.",
+      "description": "Every hashcat and hashcat-utils release merges by itself, majors included; merging builds and publishes the images and creates the GitHub release. A release that needs a newer CUDA than the images ship fails the smoke test and waits for a human instead. A day's wait leaves time for the release assets to settle.",
+      "matchPackageNames": ["hashcat/hashcat", "hashcat/hashcat-utils"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "minimumReleaseAge": "1 day",
+      "automerge": true
+    },
+    {
+      "description": "GitHub Actions and the linter images: only releases at least 3 days old, which leaves time for a compromised release to be noticed and pulled.",
       "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
-      "groupName": "GitHub Actions"
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Their minor and patch releases come in one PR that merges by itself. Majors, and a pinned digest that changes without a new version (a moved tag), each get a PR of their own that is never merged automatically, so a moved tag never hides inside a routine update or holds it back.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "GitHub Actions",
+      "automerge": true
     }
   ]
 }

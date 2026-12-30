@@ -1,7 +1,8 @@
 name: Build
 
-# Pull requests build and smoke test every image. Pushes to master (which is how Renovate's automerged
-# version bumps land) also publish the images and, for a hashcat version not released yet, create a
+# Every pull request builds and smoke tests every image, with read-only permissions. Pushes to master
+# (which is how Renovate's automerged version bumps land) also publish the images, first to GHCR and
+# then the same digests to Docker Hub, and for a hashcat version not released yet they create a
 # GitHub release named after it.
 
 on:
@@ -27,9 +28,42 @@ concurrency:
 env:
   DOCKERHUB_IMAGE: docker.io/javydekoning/hashcat
   GHCR_IMAGE: ghcr.io/javydekoning/hashcat
-  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
 
 jobs:
+  # No `needs`, so all four checks exist from the moment the run starts. Renovate merges once every
+  # check it can see has passed, and a check that only appears later cannot hold a merge back.
+  build:
+    name: ${{ matrix.backend }}-${{ matrix.os }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [cuda, opencl]
+        os: [ubuntu, debian]
+    env:
+      TARGET: ${{ matrix.backend }}-${{ matrix.os }}
+      BACKEND: ${{ matrix.backend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ${{ env.TARGET }}
+          platforms: linux/amd64
+          load: true
+          tags: hashcat-test:${{ env.TARGET }}
+          cache-from: type=gha,scope=${{ env.TARGET }}
+          cache-to: type=gha,mode=max,scope=${{ env.TARGET }}
+
+      - name: Smoke test
+        run: tests/smoke-test.sh "hashcat-test:${TARGET}" "${BACKEND}"
+
   version:
     name: Read hashcat version
     runs-on: ubuntu-latest
@@ -52,9 +86,12 @@ jobs:
           echo "hashcat=${version}" >> "$GITHUB_OUTPUT"
           echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
 
-  build:
-    name: ${{ matrix.backend }}-${{ matrix.os }}
-    needs: version
+  # Only this job can write packages, and it only runs for master, so nothing a pull request brings
+  # in (a new action version, say) ever runs with a token that can push images.
+  publish:
+    name: publish ${{ matrix.backend }}-${{ matrix.os }}
+    needs: [build, version]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -78,17 +115,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Re-running an older run (to retry a failed Docker Hub push, say) must not put its images back
+      # over newer ones, so publishing only happens while this commit is still the head of master.
+      - name: Check this commit is still the head of master
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/master" --jq .sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::master is at ${head} now; not publishing ${GITHUB_SHA} over its images."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Log in to Docker Hub
-        if: env.PUBLISH == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.head.outputs.current == 'true'
 
       - name: Log in to GitHub Container Registry
-        if: env.PUBLISH == 'true'
+        if: steps.head.outputs.current == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -96,12 +142,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Image tags and labels
+        if: steps.head.outputs.current == 'true'
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: |
-            ${{ env.DOCKERHUB_IMAGE }}
-            ${{ env.GHCR_IMAGE }}
+          images: ${{ env.GHCR_IMAGE }}
           flavor: latest=false
           tags: |
             type=raw,value=${{ env.FLAVOR }}
@@ -115,36 +160,65 @@ jobs:
             org.opencontainers.image.description=hashcat ${{ env.VERSION }} and hashcat-utils, ${{ matrix.backend }} backend on ${{ matrix.os }}
             org.opencontainers.image.version=${{ env.VERSION }}
 
-      - name: Build
+      # Pushed by digest only, so no tag moves until the image that was pushed has passed the smoke
+      # test. It is normally assembled from the cache the build job wrote; on a cache miss it is a
+      # fresh build, which is why it is tested again here.
+      - name: Push to GHCR by digest
+        if: steps.head.outputs.current == 'true'
+        id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: ${{ env.TARGET }}
           platforms: linux/amd64
-          load: true
-          tags: hashcat-test:${{ env.TARGET }}
           labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ env.TARGET }}
-          cache-to: type=gha,mode=max,scope=${{ env.TARGET }}
 
-      - name: Smoke test
-        run: tests/smoke-test.sh "hashcat-test:${TARGET}" "${BACKEND}" "${VERSION}"
+      - name: Smoke test the pushed image
+        if: steps.head.outputs.current == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: tests/smoke-test.sh "${GHCR_IMAGE}@${DIGEST}" "${BACKEND}" "${VERSION}"
 
-      - name: Push
-        if: env.PUBLISH == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Tag on GHCR
+        if: steps.head.outputs.current == 'true'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          args=()
+          while read -r tag; do
+            [[ -n "$tag" ]] && args+=(--tag "$tag")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "${GHCR_IMAGE}@${DIGEST}"
+
+      # GHCR, which the benchmark scripts pull from, is up to date by now. If Docker Hub is down or
+      # the credentials have expired, this fails the job (and holds back the GitHub release) without
+      # touching GHCR. Re-running the failed jobs finishes the job, or does nothing if master has
+      # moved on in the meantime.
+      - name: Log in to Docker Hub
+        if: steps.head.outputs.current == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          context: .
-          target: ${{ env.TARGET }}
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ env.TARGET }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Copy to Docker Hub
+        if: steps.head.outputs.current == 'true'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          args=()
+          while read -r tag; do
+            [[ -n "$tag" ]] && args+=(--tag "${DOCKERHUB_IMAGE}:${tag#"${GHCR_IMAGE}:"}")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "${GHCR_IMAGE}@${DIGEST}"
 
   release:
     name: GitHub release
-    needs: [version, build]
+    needs: [version, publish]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
@@ -158,6 +232,12 @@ jobs:
         run: |
           tag="v${VERSION}"
 
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/master" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "::notice::master is at ${head} now; its own run makes any release."
+            exit 0
+          fi
+
           # A rebuild for a base image update republishes the images under the same tags; only a new
           # hashcat version is a new release.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -170,10 +250,10 @@ jobs:
 
           | Image | Backend | Base |
           | --- | --- | --- |
-          | \`${GHCR_IMAGE}:${VERSION}-cuda\` | CUDA | Ubuntu 24.04 (nvidia/cuda) |
-          | \`${GHCR_IMAGE}:${VERSION}-opencl\` | OpenCL | Ubuntu 24.04 |
-          | \`${GHCR_IMAGE}:${VERSION}-cuda-debian\` | CUDA | Debian 13 slim |
-          | \`${GHCR_IMAGE}:${VERSION}-opencl-debian\` | OpenCL | Debian 13 slim |
+          | \`${GHCR_IMAGE}:${VERSION}-cuda\` | CUDA | Ubuntu (nvidia/cuda) |
+          | \`${GHCR_IMAGE}:${VERSION}-opencl\` | OpenCL | Ubuntu |
+          | \`${GHCR_IMAGE}:${VERSION}-cuda-debian\` | CUDA | Debian slim |
+          | \`${GHCR_IMAGE}:${VERSION}-opencl-debian\` | OpenCL | Debian slim |
 
           Every image is also tagged \`${MINOR}-<variant>\` and \`<variant>\`. The CUDA image on Ubuntu is the default one and is also tagged \`${VERSION}\`, \`${MINOR}\` and \`latest\`.
           The same tags are published to Docker Hub as \`${DOCKERHUB_IMAGE#docker.io/}\`.

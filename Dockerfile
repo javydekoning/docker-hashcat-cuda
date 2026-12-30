@@ -1,18 +1,20 @@
-# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-
 # hashcat in four flavours, built from this one file. Pick one with --target:
 #
-#   cuda-ubuntu     CUDA backend,   nvidia/cuda base (Ubuntu 24.04)   default target
-#   opencl-ubuntu   OpenCL backend, Ubuntu 24.04
-#   cuda-debian     CUDA backend,   Debian 13 slim
-#   opencl-debian   OpenCL backend, Debian 13 slim
+#   cuda-ubuntu     CUDA backend,   nvidia/cuda base (Ubuntu)   default target
+#   opencl-ubuntu   OpenCL backend, Ubuntu
+#   cuda-debian     CUDA backend,   Debian slim
+#   opencl-debian   OpenCL backend, Debian slim
 #
 # Every version and digest below is kept current by Renovate (see renovate.json).
 
 # renovate: datasource=github-releases depName=hashcat/hashcat extractVersion=^v(?<version>.+)$
 ARG HASHCAT_VERSION=8.1.0
-# renovate: datasource=github-releases depName=hashcat/hashcat-utils extractVersion=^v(?<version>.+)$
-ARG HASHCAT_UTILS_VERSION=1.10
+# hashcat-utils publishes no signed artifacts, so it is built from the commit its release tag points
+# at: a tag that is moved later cannot change what gets built. The tag is for readers and Renovate,
+# which updates both lines together.
+# renovate: datasource=github-tags depName=hashcat/hashcat-utils
+ARG HASHCAT_UTILS_TAG=v1.10
+ARG HASHCAT_UTILS_COMMIT=b55e433d187e6b04c526f67ea508a0e98c3f814a
 
 # CUDA 12.9 is the newest CUDA line that still compiles for Maxwell, Pascal and Volta (CUDA 13 dropped
 # them), so these images run on everything from a GTX 9xx or V100 up to Blackwell.
@@ -51,11 +53,11 @@ RUN sqv --keyring /tmp/hashcat-signing-key.asc \
 # hashcat-utils, linked statically so the same binaries run on every base image.
 # ------------------------------------------------------------------------------------------------
 FROM debian AS hashcat-utils
-ARG HASHCAT_UTILS_VERSION
+ARG HASHCAT_UTILS_COMMIT
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gcc libc6-dev make \
  && rm -rf /var/lib/apt/lists/*
-ADD https://github.com/hashcat/hashcat-utils/archive/refs/tags/v${HASHCAT_UTILS_VERSION}.tar.gz /tmp/hashcat-utils.tar.gz
+ADD https://github.com/hashcat/hashcat-utils/archive/${HASHCAT_UTILS_COMMIT}.tar.gz /tmp/hashcat-utils.tar.gz
 RUN mkdir /src \
  && tar -xzf /tmp/hashcat-utils.tar.gz -C /src --strip-components=1 \
  && make -C /src/src native LDFLAGS="-static -s" \
