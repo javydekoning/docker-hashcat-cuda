@@ -15,8 +15,8 @@ Published to `ghcr.io/javydekoning/hashcat` and `javydekoning/hashcat` on Docker
 
 | Tag | Backend | Base |
 | --- | --- | --- |
-| `cuda`, `latest` | CUDA | Ubuntu 24.04 (`nvidia/cuda` base) |
-| `opencl` | OpenCL | Ubuntu 24.04 |
+| `cuda`, `latest` | CUDA | Ubuntu 26.04 (`nvidia/cuda` base) |
+| `opencl` | OpenCL | Ubuntu 26.04 |
 | `cuda-debian` | CUDA | Debian 13 slim |
 | `opencl-debian` | OpenCL | Debian 13 slim |
 
@@ -42,8 +42,11 @@ hashcat runs from `/hashcat`, the working directory, which also holds the rules,
 
 ## GPU support
 
-- **CUDA images** include NVRTC from CUDA 12.9, the newest CUDA line that still supports Maxwell, Pascal and Volta. They run on everything from a GTX 9xx or Tesla V100 up to Blackwell. The host needs an NVIDIA driver that supports CUDA 12.9 (R575 or newer).
-- **OpenCL images** use the OpenCL runtime that ships with the NVIDIA driver, so they work with any driver version. Use them when the CUDA backend is not an option.
+- **CUDA images** include NVRTC from CUDA 13.5. CUDA 13 supports Turing and newer: GTX 16xx and RTX 20xx, T4, and everything up to Blackwell. It dropped Maxwell, Pascal and Volta (GTX 9xx and 10xx, Tesla V100), so on those GPUs use the OpenCL images.
+- **The host driver should support CUDA 13.5**, so `nvidia-smi` shows `CUDA Version: 13.5` or higher. hashcat hands most kernels to the driver as PTX, and a driver cannot compile PTX from a CUDA newer than its own.
+  - On data center GPUs, the `cuda` image also works with older long-term driver branches, R580 and R595 among them. It carries NVIDIA's CUDA forward-compatibility libraries, which a recent NVIDIA Container Toolkit picks up when the driver needs them.
+  - `cuda-debian` does not carry them, so it needs the CUDA 13.5 driver.
+- **OpenCL images** use the OpenCL runtime that ships with the NVIDIA driver, so they work with any driver that supports your GPU. For Maxwell, Pascal and Volta that means R580, the last driver branch to support them.
 
 ## How updates work
 
@@ -58,7 +61,7 @@ hashcat runs from `/hashcat`, the working directory, which also holds the rules,
 
 Some updates are left for you:
 
-- Major base image updates wait for your approval on the Dependency Dashboard issue. That covers a new Ubuntu or Debian release, and CUDA 13, which drops Maxwell, Pascal and Volta.
+- Major base image updates wait for your approval on the Dependency Dashboard issue. That covers a new Ubuntu or Debian release, and a new CUDA major, which can drop older GPUs and needs a newer driver.
 - GitHub Actions majors open a pull request for you to review and merge. So does a pinned action, linter image or hashcat-utils tag that points somewhere new without a new version: a moved tag is a warning sign.
 - A hashcat release that needs a newer CUDA than the images ship fails its checks, so it waits for you too.
 

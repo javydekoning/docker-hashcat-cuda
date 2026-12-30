@@ -57,7 +57,7 @@ case "$backend" in
     echo "--- the bundled NVRTC is new enough for this hashcat release"
     # Below HC_MIN_CUDA_VERSION hashcat skips CUDA and falls back to OpenCL, which the CUDA images do
     # not have, so it would find no devices at all. Nothing short of a GPU run would show that, so
-    # compare the numbers the way hashcat does: major * 1000 + minor * 10, 12.9 being 12090.
+    # compare the numbers the way hashcat does: major * 1000 + minor * 10, 13.5 being 13050.
     nvrtc_file=$(in_image 'cd /usr/local/lib && ls libnvrtc.so.*.*.*')
     nvrtc_version=${nvrtc_file#libnvrtc.so.}
     IFS=. read -r nvrtc_major nvrtc_minor _ <<< "$nvrtc_version"

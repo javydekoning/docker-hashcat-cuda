@@ -39,7 +39,7 @@
       "groupName": "nvidia/cuda"
     },
     {
-      "description": "A new base image major needs a decision first: CUDA 13 drops Maxwell, Pascal and Volta GPUs and needs a newer driver, and a new OS release changes the image underneath. These wait on the Dependency Dashboard until approved.",
+      "description": "A new base image major needs a decision first: a new CUDA major can drop older GPU generations and needs a newer driver, and a new OS release changes the image underneath. These wait on the Dependency Dashboard until approved.",
       "matchManagers": ["dockerfile"],
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true

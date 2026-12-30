@@ -16,8 +16,10 @@ ARG HASHCAT_VERSION=8.1.0
 ARG HASHCAT_UTILS_TAG=v1.10
 ARG HASHCAT_UTILS_COMMIT=b55e433d187e6b04c526f67ea508a0e98c3f814a
 
-# CUDA 12.9 is the newest CUDA line that still compiles for Maxwell, Pascal and Volta (CUDA 13 dropped
-# them), so these images run on everything from a GTX 9xx or V100 up to Blackwell.
+# CUDA 13 compiles for Turing and newer; it dropped Maxwell, Pascal and Volta, which need the OpenCL
+# images. hashcat hands most kernels to the driver as PTX, so the host driver should support this CUDA
+# version. The nvidia/cuda base also brings NVIDIA's forward-compatibility libraries, which let
+# cuda-ubuntu run on older long-term drivers on data center GPUs; cuda-debian does not have them.
 FROM nvidia/cuda:13.5.1-base-ubuntu26.04@sha256:60d3d6ccdb4693d4d03ddbbfad23aa49a230f4fe9811010e5d60f889966a85c8 AS cuda-base
 FROM nvidia/cuda:13.5.1-runtime-ubuntu26.04@sha256:316d98c443089e9391ad851143bb27e870624848b0db723454b7f3cda08261d7 AS cuda-runtime
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ubuntu
